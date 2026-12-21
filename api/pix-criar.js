@@ -57,6 +57,7 @@ export default async function handler(req, res) {
     }
 
     const methodCode = METHOD_MAP[body.metodo] || DEFAULT_METHOD;
+    const requestedMethod = methodCode;
     const referenceId = body.referenceId || "meta-" + crypto.randomUUID();
     const origin =
       req.headers["x-forwarded-proto"] && req.headers["x-forwarded-host"]
@@ -89,11 +90,34 @@ export default async function handler(req, res) {
       };
     }
 
-    const response = await zenithFetch("/integrations/checkouts", {
-      method: "POST",
-      body: payload,
-      idempotencyKey: referenceId,
-    });
+    // If the seller hasn't enabled the chosen method yet, Zenith returns
+    // PAYMENT_METHOD_NOT_AVAILABLE (422). Retry once with bank-transfer so
+    // the flow keeps working while the other methods are being activated.
+    let response;
+    try {
+      response = await zenithFetch("/integrations/checkouts", {
+        method: "POST",
+        body: payload,
+        idempotencyKey: referenceId,
+      });
+    } catch (err) {
+      const code = err?.body?.code;
+      if (code === "PAYMENT_METHOD_NOT_AVAILABLE" && requestedMethod !== "bank-transfer") {
+        console.warn(
+          "[pix-criar] method",
+          requestedMethod,
+          "not available — falling back to bank-transfer"
+        );
+        payload.paymentMethod = "bank-transfer";
+        response = await zenithFetch("/integrations/checkouts", {
+          method: "POST",
+          body: payload,
+          idempotencyKey: referenceId + "-bt",
+        });
+      } else {
+        throw err;
+      }
+    }
 
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json(toFrontendShape(response));
