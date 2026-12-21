@@ -519,6 +519,30 @@
     const zr = readZenithResponse();
     const t = zr?.transferencia;
     if (!t || !t.accountNumber) return;
+
+    // Hide the leftover PT-phone placeholder and the obsolete "app CBU/CVU"
+    // instructions — bank-transfer doesn't involve a phone app.
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      const v = n.nodeValue || "";
+      if (/\+351\s*9\d{2}\s*\d{3}\s*\d{3}/.test(v)) {
+        const parent = n.parentElement;
+        if (parent) parent.style.display = "none";
+      }
+      if (/Abre a app CBU\/CVU no tu celular e confirm/i.test(v)) {
+        n.nodeValue = v.replace(
+          /Abre a app CBU\/CVU no tu celular e confirm[aá] [eo] pag[oa] de/i,
+          "Transferí"
+        );
+      }
+    }
+    // Hide the "Cómo confirmar tu pago" steps block — they describe a
+    // phone-app flow that no longer applies.
+    document
+      .querySelectorAll(".pagamento-instrucoes, .pix-steps, .como-confirmar")
+      .forEach((el) => (el.style.display = "none"));
+
     // Find anchor element — put the card above the existing PIX-ish UI
     const anchor =
       document.querySelector(".pagamento-card") ||
