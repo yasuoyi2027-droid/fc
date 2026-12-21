@@ -4,22 +4,10 @@
 import crypto from "node:crypto";
 import { zenithFetch, toFrontendShape, getEnvironment } from "./_zenith.js";
 
-// Map the SPA's "retiro-method" (stored in localStorage on the client and
-// forwarded by the client in the request body as `metodo`) to a Zenith code.
-// Uses an allowlist so the client can't inject arbitrary methods.
-const METHOD_MAP = {
-  mp: "mercado-pago",
-  mercadopago: "mercado-pago",
-  "mercado-pago": "mercado-pago",
-  cbu: "bank-transfer",
-  bank: "bank-transfer",
-  "bank-transfer": "bank-transfer",
-  cvu: "qr-interoperable",
-  qr: "qr-interoperable",
-  "qr-interoperable": "qr-interoperable",
-  debin: "debin",
-};
-const DEFAULT_METHOD = "mercado-pago";
+// All UI methods (Mercado Pago, CBU, CVU) are routed to Zenith's
+// "bank-transfer" (Transferência por CVU, compatível com CBU). The
+// frontend selector is cosmetic — the real settlement path is CBU/CVU.
+const ZENITH_METHOD = "bank-transfer";
 
 async function readJsonBody(req) {
   if (req.body && typeof req.body === "object") return req.body;
@@ -56,8 +44,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const methodCode = METHOD_MAP[body.metodo] || DEFAULT_METHOD;
-    const requestedMethod = methodCode;
+    const methodCode = ZENITH_METHOD;
     const referenceId = body.referenceId || "meta-" + crypto.randomUUID();
     const origin =
       req.headers["x-forwarded-proto"] && req.headers["x-forwarded-host"]
@@ -90,34 +77,11 @@ export default async function handler(req, res) {
       };
     }
 
-    // If the seller hasn't enabled the chosen method yet, Zenith returns
-    // PAYMENT_METHOD_NOT_AVAILABLE (422). Retry once with bank-transfer so
-    // the flow keeps working while the other methods are being activated.
-    let response;
-    try {
-      response = await zenithFetch("/integrations/checkouts", {
-        method: "POST",
-        body: payload,
-        idempotencyKey: referenceId,
-      });
-    } catch (err) {
-      const code = err?.body?.code;
-      if (code === "PAYMENT_METHOD_NOT_AVAILABLE" && requestedMethod !== "bank-transfer") {
-        console.warn(
-          "[pix-criar] method",
-          requestedMethod,
-          "not available — falling back to bank-transfer"
-        );
-        payload.paymentMethod = "bank-transfer";
-        response = await zenithFetch("/integrations/checkouts", {
-          method: "POST",
-          body: payload,
-          idempotencyKey: referenceId + "-bt",
-        });
-      } else {
-        throw err;
-      }
-    }
+    const response = await zenithFetch("/integrations/checkouts", {
+      method: "POST",
+      body: payload,
+      idempotencyKey: referenceId,
+    });
 
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json(toFrontendShape(response));
