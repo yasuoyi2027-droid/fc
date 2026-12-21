@@ -114,7 +114,7 @@
       fieldLabel: "CVU o Alias de Mercado Pago",
       fieldPlaceholder: "0000000000000000000000 o alias.mp",
       hint: "💡 Ingresá tu CVU de Mercado Pago (22 dígitos) o tu alias de Mercado Pago.",
-      maxLength: 50,
+      maxLength: 22,
     },
     cbu: {
       key: "cbu",
@@ -124,7 +124,7 @@
       fieldLabel: "CBU o Alias bancario",
       fieldPlaceholder: "0000000000000000000000 o alias.banco",
       hint: "💡 Ingresá tu CBU (22 dígitos) o tu alias bancario para recibir la transferencia.",
-      maxLength: 50,
+      maxLength: 22,
     },
     cvu: {
       key: "cvu",
@@ -134,7 +134,7 @@
       fieldLabel: "CVU o Alias de tu billetera",
       fieldPlaceholder: "0000000000000000000000 o alias.billetera",
       hint: "💡 Ingresá el CVU (22 dígitos) o el alias de tu billetera virtual (Ualá, Naranja X, Brubank, etc.).",
-      maxLength: 50,
+      maxLength: 22,
     },
   };
 
@@ -234,28 +234,42 @@
     applySelection();
   }
 
+  function constrainInput(input, { maxLength, regex, format }) {
+    if (!input || input.dataset.cbuConstrained === "1") {
+      if (input && maxLength) input.maxLength = maxLength;
+      return;
+    }
+    input.maxLength = maxLength;
+    input.setAttribute("maxlength", String(maxLength));
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    ).set;
+    input.addEventListener("input", (ev) => {
+      let v = input.value || "";
+      if (regex) v = v.replace(regex, "");
+      if (format) v = format(v);
+      if (v.length > maxLength) v = v.slice(0, maxLength);
+      if (v !== input.value) {
+        setter.call(input, v);
+        // don't redispatch — avoid loop
+      }
+    });
+    input.dataset.cbuConstrained = "1";
+  }
+
+  function formatCuit(v) {
+    const digits = v.replace(/\D/g, "").slice(0, 11);
+    if (digits.length <= 2) return digits;
+    if (digits.length <= 10) return digits.slice(0, 2) + "-" + digits.slice(2);
+    return digits.slice(0, 2) + "-" + digits.slice(2, 10) + "-" + digits.slice(10);
+  }
+
   function patchFields() {
     const phoneInput = document.getElementById("telemovel-mbway");
     if (!phoneInput) return;
     const method = getMethod();
-    if (phoneInput.dataset.cbuPatched === method) return;
     const m = METHODS[method] || METHODS.cbu;
-
-    const field = phoneInput.closest(".form-grupo") || phoneInput.parentElement;
-    if (!field) return;
-
-    const label = field.querySelector('label[for="telemovel-mbway"]');
-    if (label) label.textContent = m.fieldLabel;
-
-    phoneInput.type = "text";
-    phoneInput.inputMode = "text";
-    phoneInput.setAttribute("inputmode", "text");
-    phoneInput.autocomplete = "off";
-    phoneInput.placeholder = m.fieldPlaceholder;
-    phoneInput.maxLength = m.maxLength;
-
-    const hint = field.querySelector(".form-ajuda");
-    if (hint) hint.innerHTML = m.hint;
 
     // Ensure CUIT/CUIL field right after the name field
     const nameInput = document.getElementById("nome-completo");
@@ -273,6 +287,46 @@
         nameField.insertAdjacentElement("afterend", cuitField);
       }
     }
+
+    // Constrain name: letters (incl. accents), spaces, apostrophes, hyphens, max 60
+    if (nameInput) {
+      constrainInput(nameInput, {
+        maxLength: 60,
+        regex: /[^A-Za-zÀ-ÿ'\- ]/g,
+      });
+    }
+
+    // Constrain CUIT/CUIL: auto-format XX-XXXXXXXX-X (11 digits → 13 chars)
+    const cuitInput = document.getElementById("cuit-input");
+    if (cuitInput) {
+      constrainInput(cuitInput, {
+        maxLength: 13,
+        format: formatCuit,
+      });
+    }
+
+    if (phoneInput.dataset.cbuPatched === method) return;
+
+    const field = phoneInput.closest(".form-grupo") || phoneInput.parentElement;
+    if (!field) return;
+
+    const label = field.querySelector('label[for="telemovel-mbway"]');
+    if (label) label.textContent = m.fieldLabel;
+
+    phoneInput.type = "text";
+    phoneInput.inputMode = "text";
+    phoneInput.setAttribute("inputmode", "text");
+    phoneInput.autocomplete = "off";
+    phoneInput.placeholder = m.fieldPlaceholder;
+
+    const hint = field.querySelector(".form-ajuda");
+    if (hint) hint.innerHTML = m.hint;
+
+    // Constrain CBU/CVU/alias: digits + letters + dot + hyphen, max 22
+    constrainInput(phoneInput, {
+      maxLength: m.maxLength,
+      regex: /[^A-Za-z0-9.\-]/g,
+    });
 
     // Remove the old secondary CVU field we added earlier — now the single input handles alias/CBU/CVU
     const oldCvu = document.getElementById("cvu-cbu-field");
