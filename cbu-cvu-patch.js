@@ -3,6 +3,107 @@
 
   const LOGO_URL = "/img/cbu-cvu.png";
   const STORAGE_KEY = "retiro-method";
+  const AR_PLACEHOLDER_PHONE = "912345678"; // passes the bundled PT-phone kv() check
+  const DRAFT_KEY = "ar-cliente-draft"; // saves name/cuit/cbu across route changes
+
+  // --- Bypass the bundled "MB WAY" validator ----------------------------------
+  // The React bundle calls window.alert("Introduz um número MB WAY válido ...")
+  // when the input isn't a 9-digit PT phone. We intercept that alert, swap the
+  // input value for a placeholder that passes the check, and re-click the
+  // submit button so the flow continues to /pagamento.
+  function installAlertBypass() {
+    if (window.__cbuAlertBypassInstalled) return;
+    window.__cbuAlertBypassInstalled = true;
+    const origAlert = window.alert.bind(window);
+    window.alert = function (msg) {
+      try {
+        const text = String(msg || "");
+        if (/MB\s*WAY|9\s*d[ií]gitos|começa por 9|comienza con 9/i.test(text)) {
+          const cbuInput = document.getElementById("telemovel-mbway");
+          if (cbuInput) {
+            const realValue = (cbuInput.value || "").trim();
+            if (realValue.length >= 6) {
+              saveDraft();
+              const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype,
+                "value"
+              ).set;
+              setter.call(cbuInput, AR_PLACEHOLDER_PHONE);
+              cbuInput.dispatchEvent(new Event("input", { bubbles: true }));
+              const btn = Array.from(document.querySelectorAll("button")).find(
+                (b) => /POTWIERD|CONFIRMAR|DESBLOQUEAR|LIBERTAR/i.test(
+                  b.textContent || ""
+                )
+              );
+              if (btn) setTimeout(() => btn.click(), 20);
+              return;
+            }
+          }
+        }
+      } catch (e) {
+        /* fall through to real alert */
+      }
+      return origAlert(msg);
+    };
+  }
+
+  function saveDraft() {
+    try {
+      const name = document.getElementById("nome-completo")?.value || "";
+      const cuit = document.getElementById("cuit-input")?.value || "";
+      const cbu = document.getElementById("telemovel-mbway")?.value || "";
+      const method = getMethod();
+      sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({ name, cuit, cbu, method })
+      );
+    } catch (e) {}
+  }
+
+  function readDraft() {
+    try {
+      return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "{}");
+    } catch (e) {
+      return {};
+    }
+  }
+
+  // --- Route the real CBU/CUIT/method to the backend --------------------------
+  // The bundle posts { amount, description, customer: { name, phone }, item }
+  // to /api/pix-criar.php. We piggyback the real buyer data on that request so
+  // the Zenith adapter can forward it in the Argentine checkout payload.
+  function installFetchInterceptor() {
+    if (window.__cbuFetchInstalled) return;
+    window.__cbuFetchInstalled = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      try {
+        const url = typeof input === "string" ? input : input?.url || "";
+        if (/\/api\/pix-criar/.test(url) && init && init.body) {
+          const draft = readDraft();
+          let body;
+          try {
+            body = JSON.parse(init.body);
+          } catch {
+            body = null;
+          }
+          if (body && typeof body === "object") {
+            body.customer = body.customer || {};
+            if (draft.name && !body.customer.name)
+              body.customer.name = draft.name;
+            body.customer.cbu = draft.cbu || body.customer.cbu || "";
+            body.customer.cuit = draft.cuit || body.customer.cuit || "";
+            body.metodo = draft.method || getMethod();
+            body.documento = draft.cuit || "";
+            init = { ...init, body: JSON.stringify(body) };
+          }
+        }
+      } catch (e) {
+        /* leave request untouched */
+      }
+      return origFetch(input, init);
+    };
+  }
 
   const METHODS = {
     mp: {
@@ -234,6 +335,8 @@
 
   function patchAll() {
     try {
+      installAlertBypass();
+      installFetchInterceptor();
       injectStyle();
       buildMethodSelector();
       patchBadge();
