@@ -54,12 +54,15 @@ export function toFrontendShape(checkoutResponse) {
   const pay = checkoutResponse?.payment || {};
   const next = checkoutResponse?.nextAction || {};
   const method = checkoutResponse?.method || {};
+  const details = next.details || {};
 
   const status = (pay.status || co.status || "pending").toLowerCase();
   const pago = ["succeeded", "paid", "authorized", "captured"].includes(status);
 
-  // Pull a copy/paste string out of nextAction, whatever shape it has
-  const qrCode =
+  // For bank-transfer the CVU (details.accountNumber) is the "copiable" value.
+  // Keep the original fallbacks for any other method.
+  const copiable =
+    details.accountNumber ||
     next.code ||
     next.qrCode ||
     next.payload ||
@@ -72,11 +75,20 @@ export function toFrontendShape(checkoutResponse) {
     txid: co.id || "",
     status: pago ? "PAID" : status.toUpperCase(),
     pago,
-    qrCode,
-    copiaCola: qrCode,
-    pixCopiaECola: qrCode,
+    qrCode: copiable,
+    copiaCola: copiable,
+    pixCopiaECola: copiable,
     url: next.url || checkoutResponse?.paymentPageUrl || null,
-    instrucoes: next.details || next.instructions || null,
+    instrucoes: details || next.instructions || null,
+    // Bank-transfer specifics so the frontend can render proper CVU details.
+    transferencia: {
+      bankName: details.bankName || null,
+      beneficiary: details.beneficiary || null,
+      accountNumber: details.accountNumber || null,
+      reference: details.reference || null,
+      amount: co.amount || null,
+      currency: co.currency || "ARS",
+    },
     metodo: method.code || null,
     metodoNome: method.displayName || null,
     mensagem: pago

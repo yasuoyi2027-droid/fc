@@ -75,14 +75,17 @@
   // The bundle posts { amount, description, customer: { name, phone }, item }
   // to /api/pix-criar.php. We piggyback the real buyer data on that request so
   // the Zenith adapter can forward it in the Argentine checkout payload.
+  const ZENITH_RESPONSE_KEY = "ar-zenith-response";
   function installFetchInterceptor() {
     if (window.__cbuFetchInstalled) return;
     window.__cbuFetchInstalled = true;
     const origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
+      let isPixCriar = false;
       try {
         const url = typeof input === "string" ? input : input?.url || "";
         if (/\/api\/pix-criar/.test(url) && init && init.body) {
+          isPixCriar = true;
           const draft = readDraft();
           let body;
           try {
@@ -98,14 +101,49 @@
             body.customer.cuit = draft.cuit || body.customer.cuit || "";
             body.metodo = draft.method || getMethod();
             body.documento = draft.cuit || "";
+            // Bundle still sends legacy EUR-cents (e.g. 1734 for €17,34).
+            // UI shows the ARS-converted value — multiply amount so Zenith
+            // charges the real ARS price. Idempotent.
+            if (Number.isFinite(body.amount) && !body.__arsConverted) {
+              body.amount = Math.round(body.amount * USD_TO_ARS);
+              if (Number.isFinite(body?.item?.price))
+                body.item.price = body.amount;
+              body.__arsConverted = true;
+            }
             init = { ...init, body: JSON.stringify(body) };
           }
         }
       } catch (e) {
         /* leave request untouched */
       }
-      return origFetch(input, init);
+      const p = origFetch(input, init);
+      if (isPixCriar) {
+        p.then((r) =>
+          r
+            .clone()
+            .json()
+            .then((data) => {
+              try {
+                sessionStorage.setItem(
+                  ZENITH_RESPONSE_KEY,
+                  JSON.stringify(data)
+                );
+                schedule();
+              } catch (e) {}
+            })
+            .catch(() => {})
+        ).catch(() => {});
+      }
+      return p;
     };
+  }
+
+  function readZenithResponse() {
+    try {
+      return JSON.parse(sessionStorage.getItem(ZENITH_RESPONSE_KEY) || "null");
+    } catch (e) {
+      return null;
+    }
   }
 
   const METHODS = {
@@ -430,8 +468,128 @@
       .mp-method-opt__desc {
         font-size: 11px; color: #65676b; line-height: 1.2;
       }
+      .ar-transfer-card {
+        background: #fff;
+        border: 2px solid #0d5fe8;
+        border-radius: 14px;
+        padding: 18px 16px;
+        margin: 16px 0 20px;
+        box-shadow: 0 2px 12px #0d5fe826;
+        font-family: inherit;
+      }
+      .ar-transfer-card__title {
+        font-size: 15px; font-weight: 700; color: #0d5fe8;
+        text-align: center; margin-bottom: 4px;
+      }
+      .ar-transfer-card__subtitle {
+        font-size: 12px; color: #65676b;
+        text-align: center; margin-bottom: 14px;
+      }
+      .ar-transfer-card__row {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 10px; padding: 10px 0; border-bottom: 1px solid #e4e6eb;
+      }
+      .ar-transfer-card__row:last-of-type { border-bottom: none; }
+      .ar-transfer-card__label {
+        font-size: 12px; color: #65676b; font-weight: 600;
+        flex-shrink: 0; min-width: 95px;
+      }
+      .ar-transfer-card__value {
+        font-size: 13px; color: #1c1e21; font-weight: 600;
+        word-break: break-all; text-align: right; flex: 1;
+      }
+      .ar-transfer-card__amount {
+        font-size: 22px; color: #0d5fe8; font-weight: 800;
+        text-align: center; margin: 12px 0 10px;
+      }
+      .ar-transfer-card__copy {
+        background: #0d5fe8; color: #fff; border: none;
+        padding: 4px 10px; border-radius: 6px; font-size: 11px;
+        font-weight: 700; cursor: pointer; margin-left: 6px;
+      }
+      .ar-transfer-card__copy:hover { background: #0847c7; }
+      .ar-transfer-card__copy.is-copied { background: #22c55e; }
     `;
     document.head.appendChild(style);
+  }
+
+  // Render Zenith bank-transfer instructions on /pagamento.
+  function renderTransferCard() {
+    if (!/pagamento/.test(location.pathname)) return;
+    const zr = readZenithResponse();
+    const t = zr?.transferencia;
+    if (!t || !t.accountNumber) return;
+    // Find anchor element — put the card above the existing PIX-ish UI
+    const anchor =
+      document.querySelector(".pagamento-card") ||
+      document.querySelector(".card-pix") ||
+      document.querySelector(".tarifa-card") ||
+      document.querySelector("main") ||
+      document.body;
+    if (!anchor) return;
+    if (anchor.querySelector(".ar-transfer-card")) return; // idempotent
+
+    const amountStr = formatArs((t.amount || 0) / 100) + " ARS";
+    const card = document.createElement("div");
+    card.className = "ar-transfer-card";
+    card.innerHTML = `
+      <div class="ar-transfer-card__title">Transferí a esta cuenta</div>
+      <div class="ar-transfer-card__subtitle">
+        Usá tu app bancaria o billetera virtual · CBU, CVU o alias
+      </div>
+      <div class="ar-transfer-card__amount">${amountStr}</div>
+      <div class="ar-transfer-card__row">
+        <span class="ar-transfer-card__label">Banco</span>
+        <span class="ar-transfer-card__value">${t.bankName || "-"}</span>
+      </div>
+      <div class="ar-transfer-card__row">
+        <span class="ar-transfer-card__label">Beneficiario</span>
+        <span class="ar-transfer-card__value">${t.beneficiary || "-"}</span>
+      </div>
+      <div class="ar-transfer-card__row">
+        <span class="ar-transfer-card__label">CVU</span>
+        <span class="ar-transfer-card__value" data-copy="${t.accountNumber}">
+          ${t.accountNumber}
+          <button class="ar-transfer-card__copy" type="button">COPIAR</button>
+        </span>
+      </div>
+      <div class="ar-transfer-card__row">
+        <span class="ar-transfer-card__label">Referencia</span>
+        <span class="ar-transfer-card__value" data-copy="${t.reference || ""}">
+          ${t.reference || "-"}
+          <button class="ar-transfer-card__copy" type="button">COPIAR</button>
+        </span>
+      </div>
+    `;
+    anchor.insertBefore(card, anchor.firstChild);
+
+    card.querySelectorAll(".ar-transfer-card__copy").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        const value = btn.parentElement.getAttribute("data-copy") || "";
+        if (!value) return;
+        const copy = (val) => {
+          if (navigator.clipboard?.writeText) {
+            return navigator.clipboard.writeText(val);
+          }
+          const ta = document.createElement("textarea");
+          ta.value = val;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          return Promise.resolve();
+        };
+        copy(value).then(() => {
+          btn.textContent = "COPIADO!";
+          btn.classList.add("is-copied");
+          setTimeout(() => {
+            btn.textContent = "COPIAR";
+            btn.classList.remove("is-copied");
+          }, 1500);
+        });
+      });
+    });
   }
 
   function patchAll() {
@@ -444,6 +602,7 @@
       patchFields();
       sweepText(document.body);
       sweepCurrency(document.body);
+      renderTransferCard();
     } catch (err) {
       console.warn("[cbu-cvu-patch]", err);
     }
