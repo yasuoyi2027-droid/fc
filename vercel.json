@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": false,
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/api/pix-criar.php", "destination": "/api/pix-criar" },
+    { "source": "/api/pix-status.php", "destination": "/api/pix-status" },
+    { "source": "/api/zenith-webhook", "destination": "/api/webhook" },
+    { "source": "/((?!api/|assets/|img/|favicon.svg|pl-translation.js|cbu-cvu-patch.js).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    }
+  ]
+}
