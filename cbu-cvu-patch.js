@@ -5,6 +5,9 @@
   const STORAGE_KEY = "retiro-method";
   const AR_PLACEHOLDER_PHONE = "912345678"; // passes the bundled PT-phone kv() check
   const DRAFT_KEY = "ar-cliente-draft"; // saves name/cuit/cbu across route changes
+  // USD → ARS rate. Adjust if needed (~ late-2026 reference).
+  const USD_TO_ARS = 1200;
+  const AR_SUFFIX = " ARS";
 
   // --- Bypass the bundled "MB WAY" validator ----------------------------------
   // The React bundle calls window.alert("Introduz um número MB WAY válido ...")
@@ -349,6 +352,50 @@
     }
   }
 
+  // Convert any "N,NN $" / "N.NN $" / "N €" token that still shows the
+  // dollar-ish symbol into the ARS equivalent, appending " ARS" so the
+  // currency is unambiguous. Idempotent: once the suffix is " ARS", the
+  // regex no longer matches.
+  function formatArs(n) {
+    // thousands separator = ".", decimal separator = ","
+    const parts = n.toFixed(2).split(".");
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return parts.join(",");
+  }
+  // Match either "123,45 $" / "1.234 €" (suffix) or "$ 1.841,43" / "$10" (prefix).
+  const NUMBER_SRC =
+    "\\d{1,3}(?:[.\\u00A0 ]\\d{3})*(?:,\\d{1,2})?|\\d+(?:\\.\\d{1,2})?";
+  const CURRENCY_RE_SRC =
+    "(?:[€$]\\s*(" + NUMBER_SRC + ")|(" + NUMBER_SRC + ")\\s*[€$])";
+  function sweepCurrency(root) {
+    const testRe = new RegExp(CURRENCY_RE_SRC);
+    const replaceRe = new RegExp(CURRENCY_RE_SRC, "g");
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+        if (/\bARS\b/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
+        return testRe.test(node.nodeValue)
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const nodes = [];
+    let n;
+    while ((n = walker.nextNode())) nodes.push(n);
+    for (const node of nodes) {
+      node.nodeValue = node.nodeValue.replace(
+        replaceRe,
+        (match, prefixNum, suffixNum) => {
+          const num = prefixNum || suffixNum;
+          const normalised = num.replace(/[\s\u00A0.]/g, "").replace(",", ".");
+          const asNumber = parseFloat(normalised);
+          if (!isFinite(asNumber)) return match;
+          return formatArs(asNumber * USD_TO_ARS) + AR_SUFFIX;
+        }
+      );
+    }
+  }
+
   function injectStyle() {
     if (document.getElementById("mp-method-style")) return;
     const style = document.createElement("style");
@@ -396,6 +443,7 @@
       patchBadge();
       patchFields();
       sweepText(document.body);
+      sweepCurrency(document.body);
     } catch (err) {
       console.warn("[cbu-cvu-patch]", err);
     }
@@ -413,7 +461,17 @@
   const observer = new MutationObserver(schedule);
   function start() {
     patchAll();
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    // Belt-and-suspenders — some React trees commit the ticket value after
+    // the initial rAF sweep but without a childList mutation we can observe.
+    // A couple of late-fire sweeps catch those stragglers.
+    setTimeout(schedule, 300);
+    setTimeout(schedule, 1200);
+    setTimeout(schedule, 3000);
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);
