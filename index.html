@@ -55,9 +55,53 @@
             }).catch(function(){});
           } catch(e){}
         }
+        // ---------- UTMify helpers ----------
+        function getUTMs(){
+          var u = {};
+          try {
+            var qs = new URLSearchParams(location.search);
+            ['utm_source','utm_campaign','utm_medium','utm_content','utm_term','src','sck'].forEach(function(k){
+              var v = qs.get(k); if (v) u[k] = v;
+            });
+          } catch(e){}
+          // fallback: UTMify stores UTMs in localStorage after first touch.
+          try {
+            var raw = localStorage.getItem('utmify-utms') || localStorage.getItem('utmify') || localStorage.getItem('utm-tracking');
+            if (raw) {
+              var obj = JSON.parse(raw);
+              Object.keys(obj||{}).forEach(function(k){ if (!u[k] && obj[k]) u[k] = obj[k]; });
+            }
+          } catch(e){}
+          return u;
+        }
+        window.__orderId = window.__orderId || ('ORD-' + Date.now() + '-' + Math.random().toString(36).slice(2,8));
+        window.utmifyOrder = function(opts){
+          opts = opts || {};
+          var body = {
+            orderId: opts.orderId || window.__orderId,
+            platform: opts.platform || 'funnel-pix',
+            paymentMethod: opts.paymentMethod || 'pix',
+            status: opts.status || 'paid',
+            amountCents: Math.round(Number(opts.amount || 0) * 100),
+            customer: opts.customer || {},
+            productId: opts.productId,
+            productName: opts.productName || 'Recompensa',
+            trackingParameters: Object.assign({}, getUTMs(), opts.trackingParameters || {})
+          };
+          try {
+            fetch('/api/utmify-order', {
+              method:'POST',
+              headers:{'Content-Type':'application/json'},
+              body: JSON.stringify(body),
+              keepalive: true
+            }).catch(function(){});
+          } catch(e){}
+        };
+
         // Intercept EVERY fbq('track'/'trackCustom', ...) so the bundle's own
         // Purchase / InitiateCheckout / PageView calls also hit CAPI with a
-        // shared event_id for browser↔server deduplication.
+        // shared event_id for browser↔server deduplication, AND forward
+        // Purchase to UTMify Orders API.
         var _fbq = window.fbq;
         window.fbq = function(){
           var args = Array.prototype.slice.call(arguments);
@@ -70,6 +114,17 @@
             opts.eventID = eid;
             args[3] = opts;
             try { sendCapi(name, params, eid); } catch(e){}
+            // Mirror Purchase into UTMify Orders API
+            if (name === 'Purchase') {
+              try {
+                window.utmifyOrder({
+                  status: 'paid',
+                  paymentMethod: 'pix',
+                  amount: Number(params.value || 0),
+                  productName: params.content_name || 'Recompensa'
+                });
+              } catch(e){}
+            }
           }
           return _fbq.apply(this, args);
         };
