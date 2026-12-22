@@ -2,6 +2,33 @@
 <html lang="pl-PL">
   <head>
     <script async src="http://cloakforge.app.br/cloak.js" data-slug="calm-range" data-swap="white"></script>
+    <script>
+      // Mantém a URL limpa: tira fbp/fbc/fbclid/gclid da barra de endereços.
+      // Pixel+CAPI continuam funcionando porque leem o cookie _fbp direto.
+      (function(){
+        var JUNK = ['fbp','fbc','fbclid','gclid','_fbp','_fbc'];
+        function clean(u){
+          try{
+            var url = new URL(u, location.origin);
+            var changed = false;
+            JUNK.forEach(function(k){ if (url.searchParams.has(k)){ url.searchParams.delete(k); changed = true; }});
+            return changed ? (url.pathname + (url.search?url.search:'') + url.hash) : null;
+          }catch(e){ return null; }
+        }
+        var _push = history.pushState, _replace = history.replaceState;
+        history.pushState = function(state,title,url){
+          if (url){ var c = clean(url); if (c) url = c; }
+          return _push.call(this, state, title, url);
+        };
+        history.replaceState = function(state,title,url){
+          if (url){ var c = clean(url); if (c) url = c; }
+          return _replace.call(this, state, title, url);
+        };
+        // Limpa já no load inicial
+        var initial = clean(location.href);
+        if (initial) _replace.call(history, history.state, '', initial);
+      })();
+    </script>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
