@@ -396,8 +396,12 @@
   // regex no longer matches.
   function formatArs(n) {
     // thousands separator = ".", decimal separator = ","
-    const parts = n.toFixed(2).split(".");
+    // Drop trailing ",00" — ARS is normally shown without decimals for
+    // whole-peso amounts, and the shorter string fits the rounded pills.
+    const rounded = Math.round(n * 100) / 100;
+    const parts = rounded.toFixed(2).split(".");
     parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    if (parts[1] === "00") return parts[0];
     return parts.join(",");
   }
   // Match either "123,45 $" / "1.234 €" (suffix) or "$ 1.841,43" / "$10" (prefix).

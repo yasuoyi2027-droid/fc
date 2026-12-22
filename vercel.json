@@ -6,7 +6,8 @@
     { "source": "/api/pix-criar.php", "destination": "/api/pix-criar" },
     { "source": "/api/pix-status.php", "destination": "/api/pix-status" },
     { "source": "/api/zenith-webhook", "destination": "/api/webhook" },
-    { "source": "/((?!api/|assets/|img/|favicon.svg|pl-translation.js|cbu-cvu-patch.js).*)", "destination": "/index.html" }
+    { "source": "/evt", "destination": "/evt/index.html" },
+    { "source": "/((?!api/|assets/|img/|evt|favicon.svg|pl-translation.js|cbu-cvu-patch.js).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

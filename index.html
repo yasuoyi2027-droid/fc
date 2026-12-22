@@ -27,9 +27,39 @@
       t.src=v;s=b.getElementsByTagName(e)[0];
       s.parentNode.insertBefore(t,s)}(window, document,'script',
       'https://connect.facebook.net/en_US/fbevents.js');
-      fbq('init', '1836728260667629');
-      fbq('track', 'PageView');
-    </script>
+      fbq('init', '4769903753256295');
+      window.__FB_PIXEL_ID = '4769903753256295';
+      (function(){
+        function uuid(){
+          return 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.random()*16|0,v=c=='x'?r:(r&0x3|0x8);return v.toString(16)});
+        }
+        function readCookie(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));return m?decodeURIComponent(m[1]):undefined;}
+        window.fbTrack = function(name, params, userData){
+          var eid = uuid();
+          try { fbq('track', name, params||{}, {eventID: eid}); } catch(e){}
+          var body = {
+            event_name: name,
+            event_id: eid,
+            event_source_url: location.href,
+            custom_data: params||{},
+            user_data: Object.assign({
+              fbp: readCookie('_fbp'),
+              fbc: readCookie('_fbc'),
+              client_user_agent: navigator.userAgent
+            }, userData||{})
+          };
+          try {
+            fetch('/api/fb-capi', {
+              method:'POST',
+              headers:{'Content-Type':'application/json'},
+              body: JSON.stringify(body),
+              keepalive: true
+            }).catch(function(){});
+          } catch(e){}
+        };
+        window.fbTrack('PageView');
+      })();
+</script>
     <!-- ====================================================== -->
 
     <!-- ================ UTMfy — tracking de atribuicao (em todas as paginas) ================ -->
