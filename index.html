@@ -34,9 +34,7 @@
           return 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.random()*16|0,v=c=='x'?r:(r&0x3|0x8);return v.toString(16)});
         }
         function readCookie(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));return m?decodeURIComponent(m[1]):undefined;}
-        window.fbTrack = function(name, params, userData){
-          var eid = uuid();
-          try { fbq('track', name, params||{}, {eventID: eid}); } catch(e){}
+        function sendCapi(name, params, eid, userData){
           var body = {
             event_name: name,
             event_id: eid,
@@ -56,6 +54,35 @@
               keepalive: true
             }).catch(function(){});
           } catch(e){}
+        }
+        // Intercept EVERY fbq('track'/'trackCustom', ...) so the bundle's own
+        // Purchase / InitiateCheckout / PageView calls also hit CAPI with a
+        // shared event_id for browser↔server deduplication.
+        var _fbq = window.fbq;
+        window.fbq = function(){
+          var args = Array.prototype.slice.call(arguments);
+          var cmd = args[0];
+          if (cmd === 'track' || cmd === 'trackCustom') {
+            var name = args[1];
+            var params = args[2] || {};
+            var opts = args[3] || {};
+            var eid = opts.eventID || uuid();
+            opts.eventID = eid;
+            args[3] = opts;
+            try { sendCapi(name, params, eid); } catch(e){}
+          }
+          return _fbq.apply(this, args);
+        };
+        // Preserve fbq internals (queue, loaded flag, etc.) so pixel code keeps working.
+        for (var k in _fbq) { try { window.fbq[k] = _fbq[k]; } catch(e){} }
+        window.fbq.callMethod = _fbq.callMethod;
+        window._fbq = window.fbq;
+
+        // Helper for explicit server-side enrichment (email/phone/etc.) when available.
+        window.fbTrack = function(name, params, userData){
+          var eid = uuid();
+          try { _fbq('track', name, params||{}, {eventID: eid}); } catch(e){}
+          sendCapi(name, params, eid, userData);
         };
         window.fbTrack('PageView');
       })();
